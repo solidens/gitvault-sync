@@ -1,6 +1,6 @@
 {
   "name": "gitvault-sync",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Encrypted vault sync to a private GitHub repo",
   "main": "main.js",
   "scripts": {

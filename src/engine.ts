@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import type { TokenBucket } from "./bucket";
 import { decryptFile, encryptFile, pathToken, type VaultKeys } from "./crypto";
 import type { GitHubApi } from "./github";
-import { AuthError, RateLimitError, ShaConflictError } from "./http";
+import { AuthError, HttpError, RateLimitError, ShaConflictError } from "./http";
 import { LocalChangedError, type LocalFs } from "./localfs";
 import { isMergeablePath, MAX_MERGE_BYTES, merge3, mergeJson, tryDecodeUtf8 } from "./merge";
 import { emptyState, type StateStore, type SyncState } from "./state";
@@ -442,15 +442,20 @@ export class SyncEngine {
           return e.text;
         } : null,
       }));
-      await api.commitBatch(base, changes, msg(pushes.length));
-      for (const x of pushes) {
-        const e = sent.get(x.path);
-        if (!x.local) forget(x);
-        else if (e) record(x, x.local, e.blobSha, e.hash);
-        else throw new Error(`batch did not send ${x.path}`);
+      try {
+        await api.commitBatch(base, changes, msg(pushes.length));
+        for (const x of pushes) {
+          const e = sent.get(x.path);
+          if (!x.local) forget(x);
+          else if (e) record(x, x.local, e.blobSha, e.hash);
+          else throw new Error(`batch did not send ${x.path}`);
+        }
+        await store.save(state);
+        return;
+      } catch (e) {
+        // GitHub refused the batch as a whole (422): send file by file, where each conflict is handled on its own
+        if (!(e instanceof HttpError && e.status === 422)) throw e;
       }
-      await store.save(state);
-      return;
     }
     for (const x of pushes) {
       if (!bucket.tryTake(1)) return limited(1);

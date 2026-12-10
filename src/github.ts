@@ -59,7 +59,10 @@ export class RestGitHub implements GitHubApi {
       // secondary rate limit: no headers to go by, so back off a minute instead of hammering every few seconds
       if (/rate limit|abuse/i.test(r.text)) throw new RateLimitError(Date.now() + 60_000);
     }
-    throw new HttpError(r.status);
+    // GitHub's own reason (e.g. 422 "...") is what makes a failure in the field diagnosable
+    let why = "";
+    try { why = parseJson<{ message?: string }>(r.text).message ?? ""; } catch { /* not JSON */ }
+    throw new HttpError(r.status, `HTTP ${r.status} ${method} ${path.split("?")[0] || "/"}${why ? `: ${why}` : ""}`);
   }
 
   async getHead(etag: string | null): Promise<Head> {
@@ -87,8 +90,9 @@ export class RestGitHub implements GitHubApi {
 
   async deleteFile(path: string, prevBlobSha: string, message: string) {
     const body = { message, sha: prevBlobSha, branch: "main" };
-    const j = parseJson<{ commit: { sha: string } }>((await this.req("DELETE", `/contents/${enc(path)}`, { body, conflict: [409, 422], conflictPath: path })).text);
-    return { commitSha: j.commit.sha };
+    const r = await this.req("DELETE", `/contents/${enc(path)}`, { body, conflict: [409, 422], conflictPath: path, allow: [404] });
+    // 404: already gone on GitHub, which is what the delete wanted
+    return { commitSha: r.status === 404 ? "" : parseJson<{ commit: { sha: string } }>(r.text).commit.sha };
   }
 
   async commitBatch(baseCommit: string, changes: BatchChange[], message: string) {

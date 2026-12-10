@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { TokenBucket } from "../src/bucket";
-import { AuthError, RateLimitError, ShaConflictError } from "../src/http";
+import { AuthError, HttpError, RateLimitError, ShaConflictError } from "../src/http";
 import { createVault, encryptFile, pathToken } from "../src/crypto";
 import { repoPath } from "../src/util";
 import { SyncEngine, UNDECRYPTABLE } from "../src/engine";
@@ -983,4 +983,17 @@ test("file name Obsidian can't create is skipped, not fatal, and never deleted r
   expect((await B.engine.sync()).deleted).toEqual([]);
   expect((await A.engine.sync()).deleted).toEqual([]);
   expect(fTree(fake)).toHaveLength(2);
+});
+
+test("a batch GitHub refuses (422) falls back to file-by-file and sync goes on", async () => {
+  const { fake, keys } = await setupRepo();
+  const A = makeDevice(fake, keys, "A"), B = makeDevice(fake, keys, "B");
+  for (let i = 0; i < 8; i++) A.fs.set(`n${i}.md`, `v${i}`);
+  await A.engine.sync();
+  for (let i = 0; i < 8; i++) A.fs.set(`n${i}.md`, `w${i}`);
+  fake.failNext("commitBatch", new HttpError(422, "HTTP 422 POST /git/trees"));
+  const r = await A.engine.sync();
+  expect(r.pushed.sort()).toEqual([...Array(8).keys()].map((i) => `n${i}.md`));
+  await B.engine.sync();
+  expect(await text(B.fs, "n7.md")).toBe("w7");
 });

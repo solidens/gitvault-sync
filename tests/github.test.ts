@@ -227,3 +227,11 @@ describe("RestGitHub.getTarball", () => {
     expect(calls[0].headers?.Authorization).toBe("Bearer tok");
   });
 });
+
+test("HttpError carries the request and GitHub's message; delete of a missing file is fine", async () => {
+  const { gh } = rig({ "POST https://api.github.com/repos/o/r/git/trees": { status: 422, text: '{"message":"tree.sha is not a valid"}' },
+    "GET https://api.github.com/repos/o/r/git/commits/c1": { status: 200, text: '{"tree":{"sha":"t1"}}' },
+    "DELETE https://api.github.com/repos/o/r/contents/f/ab/abcd": { status: 404, text: '{"message":"Not Found"}' } });
+  await expect(gh.commitBatch("c1", [{ path: "f/ab/abcd", text: null }], "m")).rejects.toMatchObject({ status: 422, message: "HTTP 422 POST /git/trees: tree.sha is not a valid" });
+  await expect(gh.deleteFile("f/ab/abcd", "s1", "m")).resolves.toEqual({ commitSha: "" });
+});

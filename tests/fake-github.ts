@@ -1,5 +1,5 @@
 import type { BatchChange, GitHubApi, Head } from "../src/github";
-import { ShaConflictError } from "../src/http";
+import { HttpError, ShaConflictError } from "../src/http";
 import { gitBlobSha } from "../src/util";
 
 export interface FakeCommit { sha: string; parent: string | null; message: string; tree: Map<string, string> }
@@ -90,6 +90,7 @@ export class FakeGitHub implements GitHubApi {
   async deleteFile(path: string, prevBlobSha: string, message: string) {
     await this.write("deleteFile", 1);
     const tree = this.headTree();
+    if (!tree.has(path)) return { commitSha: "" }; // GitHub: 404, already gone
     if (tree.get(path) !== prevBlobSha) throw new ShaConflictError(path);
     tree.delete(path);
     return { commitSha: this.commit(tree, message) };
@@ -101,6 +102,8 @@ export class FakeGitHub implements GitHubApi {
     await this.write("commitBatch", 3);
     if (this.head !== baseCommit) throw new ShaConflictError();
     const tree = this.headTree();
+    // like POST /git/trees: deleting a path the base tree doesn't have is a 422
+    if (changes.some((c) => c.text === null && !tree.has(c.path))) throw new HttpError(422, "HTTP 422 POST /git/trees");
     changes.forEach((c, i) => {
       if (c.text === null) tree.delete(c.path);
       else { this.s.blobs.set(shas[i]!, c.text); tree.set(c.path, shas[i]!); }
